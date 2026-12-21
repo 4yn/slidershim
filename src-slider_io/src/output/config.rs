@@ -20,6 +20,8 @@ pub enum KeyboardLayout {
   FourK,
   Voltex,
   Neardayo,
+  OneMoreMix,
+  OneMoreMixAir,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -136,6 +138,18 @@ impl OutputMode {
       },
       "kb-neardayo" => OutputMode::Keyboard {
         layout: KeyboardLayout::Neardayo,
+        polling: PollingRate::from_str(v["outputPolling"].as_str()?)?,
+        sensitivity: u8::try_from(v["keyboardSensitivity"].as_i64()?).ok()?,
+        direct_input: v["keyboardDirectInput"].as_bool()?,
+      },
+      "kbm-omm" => OutputMode::Keyboard {
+        layout: KeyboardLayout::OneMoreMix,
+        polling: PollingRate::from_str(v["outputPolling"].as_str()?)?,
+        sensitivity: u8::try_from(v["keyboardSensitivity"].as_i64()?).ok()?,
+        direct_input: v["keyboardDirectInput"].as_bool()?,
+      },
+      "kbm-omma" => OutputMode::Keyboard {
+        layout: KeyboardLayout::OneMoreMixAir,
         polling: PollingRate::from_str(v["outputPolling"].as_str()?)?,
         sensitivity: u8::try_from(v["keyboardSensitivity"].as_i64()?).ok()?,
         direct_input: v["keyboardDirectInput"].as_bool()?,

@@ -2,13 +2,15 @@
  ___| (_) __| | ___ _ __ ___| |__ (_)_ __ ___  
 / __| | |/ _` |/ _ \ '__/ __| '_ \| | '_ ` _ \ 
 \__ \ | | (_| |  __/ |  \__ \ | | | | | | | | |
-|___/_|_|\__,_|\___|_|  |___/_| |_|_|_| |_| |_| v0.6.1
+|___/_|_|\__,_|\___|_|  |___/_| |_|_|_| |_| |_| v0.7.1
 =============================================== 
 
 https://github.com/4yn/slidershim
 
 # Changelog
 
+- v0.7.0
+  - One more mixxx layouts (with the least effort possible support for scratches)
 - v0.6.1
   - Fix timer speed toggle for reactive layout and umgr WS
 - v0.6.0

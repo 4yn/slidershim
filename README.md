@@ -12,6 +12,8 @@ Software adapter for various Chunithm slider controllers with a built-in Brokeni
 
 ## Changelog
 
+- v0.7.0
+  - One more mixxx layouts (with the least effort possible support for scratches)
 - v0.6.1
   - Fix timer speed toggle for reactive layout and umgr WS
 - v0.6.0

@@ -96,7 +96,7 @@
 
     await listen("listIps", (event) => {
       ips = (event.payload as Array<string>).filter(
-        (x) => x.split(".").length == 4
+        (x) => x.split(".").length == 4,
       );
     });
 
@@ -143,7 +143,7 @@
         ledWebsocketUrl,
         ledUmgrWebsocketPort,
         ledSerialPort,
-      })
+      }),
     );
     dirty = false;
     console.log("Done");
@@ -196,9 +196,13 @@
           <option value="tasoller-one">GAMO2 Tasoller, 1.0 HID Firmware</option>
           <option value="tasoller-two">GAMO2 Tasoller, 2.0 HID Firmware</option>
           <option value="yuancon">Yuancon Laverita, HID Firmware</option>
-          <option value="yuancon-three">Yuancon Laverita v3, HID Firmware</option>
+          <option value="yuancon-three"
+            >Yuancon Laverita v3, HID Firmware</option
+          >
           <option value="yubideck">大四 / Yubideck, HID Firmware 1.0</option>
-          <option value="yubideck-three">大四 / Yubideck, HID Firmware 3.0</option>
+          <option value="yubideck-three"
+            >大四 / Yubideck, HID Firmware 3.0</option
+          >
           <option value="diva">Slider over Serial</option>
           <option value="brokenithm">Brokenithm</option>
           <option value="brokenithm-led">Brokenithm + Led</option>
@@ -315,6 +319,12 @@
           <option value="kb-4">Keyboard 4-zone, Linear</option>
           <option value="kb-voltex">Keyboard 10-zone, Voltex Layout</option>
           <option value="kb-neardayo">Keyboard 10-zone, Neardayo Layout</option>
+          <option value="kbm-omm"
+            >Keyboard + Mouse, One More Mixxx Slider Only</option
+          >
+          <option value="kbm-omma"
+            >Keyboard + Mouse, One More Mixxx with Neardayo Air Strings</option
+          >
           <option value="gamepad-voltex">XBOX 360 Gamepad, Voltex Layout</option
           >
           <option value="gamepad-neardayo"
@@ -476,7 +486,7 @@
         </div>
       </div>
     {/if}
-    {#if ledMode.slice(0, 8) === "reactive" && ["16", "8", "6", "4"].includes(ledMode.slice(9))}
+    {#if ledMode.slice(0, 8) === "reactive" && ["16", "8", "6", "4", "omm"].includes(ledMode.slice(9))}
       <div class="row">
         <div class="label">Slider Color</div>
         <div class="input">
@@ -502,6 +512,8 @@
           </span>
         </div>
       </div>
+    {/if}
+    {#if ledMode.slice(0, 8) === "reactive" && ["16", "8", "6", "4"].includes(ledMode.slice(9))}
       <div class="row">
         <div class="label">Air Color</div>
         <div class="input">
@@ -622,7 +634,10 @@
     <button on:click={async () => await quit()}>Quit</button>
     <button on:click={async () => await logs()}>Logs</button>
     {#if deviceMode.slice(0, 10) === "brokenithm"}
-      <button on:click={async () => await brokenithmQr()}>Brokenithm QR</button>
+      <!-- to fix -->
+      <button on:click={async () => await brokenithmQr()} style="display:none;"
+        >Brokenithm QR</button
+      >
     {/if}
     <button on:click={async () => await repo()}>About</button>
   </div>

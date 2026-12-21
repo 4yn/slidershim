@@ -1,14 +1,29 @@
-use interception::{Interception, KeyState, ScanCode, Stroke};
+use interception::{Interception, KeyState, MouseFlags, MouseState, ScanCode, Stroke};
 use log::{error, info};
+use std::cmp::min;
 use std::mem;
+use std::time::{Duration, Instant};
 use winapi::{
   ctypes::c_int,
   um::winuser::{
-    MapVirtualKeyA, SendInput, INPUT, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC,
+    MapVirtualKeyA, SendInput, INPUT, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_KEYUP,
+    MAPVK_VK_TO_VSC, MOUSEINPUT,
   },
 };
 
 use super::{config::KeyboardLayout, output::OutputHandler};
+
+const SCRATCH_A: usize = 0xe3;
+const SCRATCH_B: usize = 0xe4;
+const SCRATCH_PX: i32 = 400;
+const SCRATCH_TIME: Duration = Duration::from_millis(50);
+
+#[derive(PartialEq)]
+enum ScratchDir {
+  None,
+  ScratchR,
+  ScratchL,
+}
 
 #[rustfmt::skip]
 const TASOLLER_KB_MAP: [usize; 41] = [
@@ -126,6 +141,28 @@ const VOLTEX_KB_MAP_NEARDAYO: [usize; 41] = [
   0x31, 0x0d, 0x1b, // 1, VK_RETURN, VK_ESCAPE
 ];
 
+#[rustfmt::skip]
+const OMM_MAP: [usize; 41] = [
+  0xe3, 0xe4, 0xe3, 0xe4, 0xe3, 0xe4, 0xe3, 0xe4, // Left scratch
+  0x44, 0x44, 0x44, 0x44, // D
+  0x46, 0x46, 0x46, 0x46, // F
+  0x4a, 0x4a, 0x4a, 0x4a, // J
+  0x4b, 0x4b, 0x4b, 0x4b, // K
+  0xe3, 0xe4, 0xe3, 0xe4, 0xe3, 0xe4, 0xe3, 0xe4, // Right scratch
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // Disabled
+  0x00, 0x00, 0x00, // Disabled
+];
+
+#[rustfmt::skip]
+const OMMA_MAP: [usize; 41] = [
+  0x44, 0x44, 0x44, 0x44, 0x44, 0x44, 0x44, 0x44, // D
+  0x46, 0x46, 0x46, 0x46, 0x46, 0x46, 0x46, 0x46, // F
+  0x4a, 0x4a, 0x4a, 0x4a, 0x4a, 0x4a, 0x4a, 0x4a, // J
+  0x4b, 0x4b, 0x4b, 0x4b, 0x4b, 0x4b, 0x4b, 0x4b, // K
+  0xe3, 0xe3, 0xe3, 0xe4, 0xe4, 0xe4, // Scratch
+  0x00, 0x00, 0x00, // Disabled
+];
+
 pub struct KeyboardOutput {
   input_to_idx: [usize; 41],
   key_idx_to_keycode: [u16; 41],
@@ -133,11 +170,18 @@ pub struct KeyboardOutput {
   next_keys: [bool; 41],
   last_keys: [bool; 41],
 
+  use_scratch: bool,
+  scratch_a_idx: usize,
+  scratch_b_idx: usize,
+  scratch_dir: ScratchDir,
+  scratch_last_time: Instant,
+  scratch_prog_px: i32,
+
   direct_input: bool,
   interception_handle: Option<Interception>,
 
-  kb_buf: [INPUT; 41],
-  kb_direct_buf: [Stroke; 41],
+  kb_buf: [INPUT; 42],
+  kb_direct_buf: [Stroke; 42],
   n_kb_buf: u32,
 }
 
@@ -156,6 +200,8 @@ impl KeyboardOutput {
       KeyboardLayout::FourK => &FOUR_K_MAP,
       KeyboardLayout::Voltex => &VOLTEX_KB_MAP,
       KeyboardLayout::Neardayo => &VOLTEX_KB_MAP_NEARDAYO,
+      KeyboardLayout::OneMoreMix => &OMM_MAP,
+      KeyboardLayout::OneMoreMixAir => &OMMA_MAP,
     };
 
     let mut input_to_key_idx = [0 as usize; 41];
@@ -198,10 +244,10 @@ impl KeyboardOutput {
     let mut kb_buf = [INPUT {
       type_: INPUT_KEYBOARD,
       u: unsafe { mem::zeroed() },
-    }; 41];
+    }; 42];
 
     for i in kb_buf.iter_mut() {
-      let mut inner = unsafe { i.u.ki_mut() };
+      let inner = unsafe { i.u.ki_mut() };
       inner.wVk = 0;
       inner.wScan = 0;
       inner.dwFlags = 0;
@@ -213,7 +259,7 @@ impl KeyboardOutput {
       code: ScanCode::Esc,
       state: KeyState::UP,
       information: 0,
-    }; 41];
+    }; 42];
 
     Self {
       input_to_idx: input_to_key_idx,
@@ -225,6 +271,13 @@ impl KeyboardOutput {
       direct_input,
       interception_handle,
 
+      use_scratch: (keycode_to_idx[SCRATCH_A] != 0xffff && keycode_to_idx[SCRATCH_B] != 0xffff),
+      scratch_a_idx: keycode_to_idx[SCRATCH_A],
+      scratch_b_idx: keycode_to_idx[SCRATCH_B],
+      scratch_dir: ScratchDir::None,
+      scratch_last_time: Instant::now(),
+      scratch_prog_px: 0,
+
       kb_buf,
       kb_direct_buf,
       n_kb_buf: 0,
@@ -233,6 +286,83 @@ impl KeyboardOutput {
 
   fn send(&mut self) {
     self.n_kb_buf = 0;
+
+    if (self.use_scratch) {
+      // process scratch
+
+      let now = Instant::now();
+
+      match (
+        self.last_keys[self.scratch_a_idx],
+        self.next_keys[self.scratch_a_idx],
+        self.last_keys[self.scratch_b_idx],
+        self.next_keys[self.scratch_b_idx],
+      ) {
+        (true, false, _, true) => {
+          // A>B
+          self.scratch_dir = ScratchDir::ScratchR;
+          self.scratch_last_time = Instant::now();
+          self.scratch_prog_px = 0;
+        }
+        (_, true, true, false) => {
+          // A<B
+          self.scratch_dir = ScratchDir::ScratchL;
+          self.scratch_last_time = Instant::now();
+          self.scratch_prog_px = 0;
+        }
+        _ => {}
+      };
+
+      if ((self.next_keys[self.scratch_a_idx] || self.next_keys[self.scratch_b_idx])
+        && self.scratch_dir != ScratchDir::None)
+      {
+        // Scratch is active
+
+        let goal = min(
+          ((now - self.scratch_last_time).div_duration_f64(SCRATCH_TIME) * (SCRATCH_PX as f64))
+            as i32,
+          SCRATCH_PX,
+        );
+        let diff = goal - self.scratch_prog_px;
+        self.scratch_prog_px = goal;
+
+        if (!self.direct_input) {
+          self.kb_buf[self.n_kb_buf as usize].type_ = INPUT_MOUSE;
+          let inner: &mut MOUSEINPUT = unsafe { self.kb_buf[self.n_kb_buf as usize].u.mi_mut() };
+          inner.dx = match self.scratch_dir {
+            ScratchDir::None => 0,
+            ScratchDir::ScratchL => -diff,
+            ScratchDir::ScratchR => diff,
+          };
+          inner.dy = 0;
+          inner.mouseData = 0;
+          inner.dwFlags = 1;
+          inner.time = 0;
+          inner.dwExtraInfo = 0;
+        } else {
+          self.kb_direct_buf[self.n_kb_buf as usize] = Stroke::Mouse {
+            state: MouseState::empty(),
+            flags: MouseFlags::MOVE_RELATIVE,
+            rolling: 0,
+            x: match self.scratch_dir {
+              ScratchDir::None => 0,
+              ScratchDir::ScratchL => -diff,
+              ScratchDir::ScratchR => diff,
+            },
+            y: 0,
+            information: 0,
+          };
+        }
+        self.n_kb_buf += 1;
+      } else if (!self.next_keys[self.scratch_a_idx] && !self.next_keys[self.scratch_b_idx]) {
+        // Scratch is off
+        self.scratch_dir = ScratchDir::None;
+      }
+
+      if (self.scratch_last_time + SCRATCH_TIME < now) {
+        self.scratch_dir = ScratchDir::None;
+      }
+    }
 
     for (i, (n, l)) in self
       .next_keys
@@ -243,49 +373,52 @@ impl KeyboardOutput {
       let keycode = self.key_idx_to_keycode[i];
       let scancode = self.key_idx_to_scancode[i];
 
+      if (keycode as usize == SCRATCH_A || keycode as usize == SCRATCH_B) {
+        *l = *n;
+        continue;
+      }
       if (!self.direct_input && keycode == 0) || (self.direct_input && scancode.is_none()) {
         continue;
       }
+
       match (self.direct_input, *n, *l) {
         (false, true, false) => {
+          self.kb_buf[self.n_kb_buf as usize].type_ = INPUT_KEYBOARD;
           let inner: &mut KEYBDINPUT = unsafe { self.kb_buf[self.n_kb_buf as usize].u.ki_mut() };
           inner.wVk = keycode;
+          inner.wScan = 0;
           inner.dwFlags = 0;
+          inner.time = 0;
+          inner.dwExtraInfo = 0;
           self.n_kb_buf += 1;
         }
         (false, false, true) => {
+          self.kb_buf[self.n_kb_buf as usize].type_ = INPUT_KEYBOARD;
           let inner: &mut KEYBDINPUT = unsafe { self.kb_buf[self.n_kb_buf as usize].u.ki_mut() };
           inner.wVk = keycode;
+          inner.wScan = 0;
           inner.dwFlags = KEYEVENTF_KEYUP;
+          inner.time = 0;
+          inner.dwExtraInfo = 0;
           self.n_kb_buf += 1;
         }
         (true, true, false) => {
           // info!("keydown {:?}", scancode);
-          let inner: &mut Stroke = &mut self.kb_direct_buf[self.n_kb_buf as usize];
-          if let Stroke::Keyboard {
-            code,
-            state,
-            information: _,
-          } = inner
-          {
-            *code = scancode.unwrap();
-            *state = KeyState::DOWN;
-            self.n_kb_buf += 1;
-          }
+          self.kb_direct_buf[self.n_kb_buf as usize] = Stroke::Keyboard {
+            code: scancode.unwrap(),
+            state: KeyState::DOWN,
+            information: 0,
+          };
+          self.n_kb_buf += 1;
         }
         (true, false, true) => {
           // info!("keyup {:?}", scancode);
-          let inner: &mut Stroke = &mut self.kb_direct_buf[self.n_kb_buf as usize];
-          if let Stroke::Keyboard {
-            code,
-            state,
-            information: _,
-          } = inner
-          {
-            *code = scancode.unwrap();
-            *state = KeyState::UP;
-            self.n_kb_buf += 1;
-          }
+          self.kb_direct_buf[self.n_kb_buf as usize] = Stroke::Keyboard {
+            code: scancode.unwrap(),
+            state: KeyState::UP,
+            information: 0,
+          };
+          self.n_kb_buf += 1;
         }
         _ => {}
       }
@@ -303,7 +436,14 @@ impl KeyboardOutput {
         },
         true => {
           if let Some(handle) = self.interception_handle.as_mut() {
-            handle.send(1, &self.kb_direct_buf[0..self.n_kb_buf as usize]);
+            if matches!(self.kb_direct_buf[0], Stroke::Mouse { .. }) {
+              handle.send(11, &self.kb_direct_buf[0..1 as usize]);
+              if (self.n_kb_buf > 1) {
+                handle.send(1, &self.kb_direct_buf[1..self.n_kb_buf as usize]);
+              }
+            } else {
+              handle.send(1, &self.kb_direct_buf[0..self.n_kb_buf as usize]);
+            }
           }
         }
       }
