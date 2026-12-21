@@ -194,7 +194,7 @@ Voltex layout disables air tower, Neardayo layout enables air tower.
 ### Building from Source
 
 1. Install [Visual Studio Community 2019/2022](https://visualstudio.microsoft.com/vs/) with C++ developer kit
-2. Install [rustup](https://rustup.rs/) with nightly toolchain
+2. Install [rust](https://rustup.rs/) (needs 1.99 or older due to some breaking changes)
 3. Install [node.js](https://nodejs.org/en/download/) and [yarn](https://www.npmjs.com/package/yarn)
 4. (Optional) Setup [VSCode](https://code.visualstudio.com/) with [rust-analyzer](https://marketplace.visualstudio.com/items?itemName=matklad.rust-analyzer)
 5. Clone this repository
