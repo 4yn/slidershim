@@ -166,7 +166,8 @@ const OMMA_MAP: [usize; 41] = [
 pub struct KeyboardOutput {
   input_to_idx: [usize; 41],
   key_idx_to_keycode: [u16; 41],
-  key_idx_to_scancode: [Option<ScanCode>; 41],
+  key_idx_to_raw_scancode: [u16; 41],
+  key_idx_to_interception_scancode: [Option<ScanCode>; 41],
   next_keys: [bool; 41],
   last_keys: [bool; 41],
 
@@ -206,7 +207,8 @@ impl KeyboardOutput {
 
     let mut input_to_key_idx = [0 as usize; 41];
     let mut key_idx_to_keycode = [0 as u16; 41];
-    let mut key_idx_to_scancode = [None as Option<ScanCode>; 41];
+    let mut key_idx_to_raw_scancode = [0 as u16; 41];
+    let mut key_idx_to_interception_scancode = [None as Option<ScanCode>; 41];
     let mut keycode_to_idx = [0xffff as usize; 256];
     let mut keycode_count: usize = 0;
 
@@ -214,12 +216,12 @@ impl KeyboardOutput {
       if keycode_to_idx[*keycode] == 0xffff {
         keycode_to_idx[*keycode] = keycode_count;
         key_idx_to_keycode[keycode_count] = *keycode as u16;
-        key_idx_to_scancode[keycode_count] =
-          ScanCode::try_from(unsafe { MapVirtualKeyA((*keycode) as u32, MAPVK_VK_TO_VSC) as u16 })
-            .ok();
+        let raw_scancode = unsafe { MapVirtualKeyA((*keycode) as u32, MAPVK_VK_TO_VSC) as u16 };
+        key_idx_to_raw_scancode[keycode_count] = raw_scancode;
+        key_idx_to_interception_scancode[keycode_count] = ScanCode::try_from(raw_scancode).ok();
         // info!(
         //   "mapped {:?} to {:?}",
-        //   key_idx_to_keycode[keycode_count], key_idx_to_scancode[keycode_count]
+        //   key_idx_to_keycode[keycode_count], key_idx_to_interception_scancode[keycode_count]
         // );
         keycode_count += 1;
       }
@@ -264,7 +266,8 @@ impl KeyboardOutput {
     Self {
       input_to_idx: input_to_key_idx,
       key_idx_to_keycode,
-      key_idx_to_scancode,
+      key_idx_to_raw_scancode,
+      key_idx_to_interception_scancode,
       next_keys: [false; 41],
       last_keys: [false; 41],
 
@@ -371,13 +374,14 @@ impl KeyboardOutput {
       .enumerate()
     {
       let keycode = self.key_idx_to_keycode[i];
-      let scancode = self.key_idx_to_scancode[i];
+      let raw_scancode = self.key_idx_to_raw_scancode[i];
+      let interception_scancode = self.key_idx_to_interception_scancode[i];
 
       if (keycode as usize == SCRATCH_A || keycode as usize == SCRATCH_B) {
         *l = *n;
         continue;
       }
-      if (!self.direct_input && keycode == 0) || (self.direct_input && scancode.is_none()) {
+      if (!self.direct_input && keycode == 0) || (self.direct_input && interception_scancode.is_none()) {
         continue;
       }
 
@@ -386,7 +390,7 @@ impl KeyboardOutput {
           self.kb_buf[self.n_kb_buf as usize].type_ = INPUT_KEYBOARD;
           let inner: &mut KEYBDINPUT = unsafe { self.kb_buf[self.n_kb_buf as usize].u.ki_mut() };
           inner.wVk = keycode;
-          inner.wScan = 0;
+          inner.wScan = raw_scancode;
           inner.dwFlags = 0;
           inner.time = 0;
           inner.dwExtraInfo = 0;
@@ -396,25 +400,25 @@ impl KeyboardOutput {
           self.kb_buf[self.n_kb_buf as usize].type_ = INPUT_KEYBOARD;
           let inner: &mut KEYBDINPUT = unsafe { self.kb_buf[self.n_kb_buf as usize].u.ki_mut() };
           inner.wVk = keycode;
-          inner.wScan = 0;
+          inner.wScan = raw_scancode;
           inner.dwFlags = KEYEVENTF_KEYUP;
           inner.time = 0;
           inner.dwExtraInfo = 0;
           self.n_kb_buf += 1;
         }
         (true, true, false) => {
-          // info!("keydown {:?}", scancode);
+          // info!("keydown {:?}", interception_scancode);
           self.kb_direct_buf[self.n_kb_buf as usize] = Stroke::Keyboard {
-            code: scancode.unwrap(),
+            code: interception_scancode.unwrap(),
             state: KeyState::DOWN,
             information: 0,
           };
           self.n_kb_buf += 1;
         }
         (true, false, true) => {
-          // info!("keyup {:?}", scancode);
+          // info!("keyup {:?}", interception_scancode);
           self.kb_direct_buf[self.n_kb_buf as usize] = Stroke::Keyboard {
-            code: scancode.unwrap(),
+            code: interception_scancode.unwrap(),
             state: KeyState::UP,
             information: 0,
           };
